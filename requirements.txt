@@ -1,0 +1,8 @@
+Flask==2.3.3
+Flask-SocketIO==5.3.4
+python-socketio==5.9.0
+eventlet==0.33.3
+Flask-SQLAlchemy==3.0.5
+Flask-Migrate==4.0.4
+psycopg2-binary==2.9.7
+redis==4.6.0

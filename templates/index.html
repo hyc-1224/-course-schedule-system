@@ -1,0 +1,1345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>课程安排系统</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.socket.io/4.5.0/socket.io.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+</head>
+<body>
+    <!-- 修改密码模态框 -->
+    <div id="passwordModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center;">
+        <div style="background: white; padding: 30px; border-radius: 10px; width: 400px; max-width: 90%;">
+            <h3 style="margin-bottom: 20px; color: #4a69bd;">修改密码</h3>
+            <div class="form-group">
+                <input type="password" id="oldPassword" placeholder="原密码" class="form-control">
+            </div>
+            <div class="form-group">
+                <input type="password" id="newPassword1" placeholder="新密码" class="form-control">
+            </div>
+            <div class="form-group">
+                <input type="password" id="confirmPassword" placeholder="确认新密码" class="form-control">
+            </div>
+            <div id="passwordMessage" style="color: red; margin-bottom: 15px; display: none;"></div>
+            <div style="display: flex; gap: 10px;">
+                <button onclick="submitPasswordChange()" class="btn-primary" style="flex: 1;">确认修改</button>
+                <button onclick="hidePasswordModal()" class="btn-secondary" style="flex: 1;">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="header">
+            <h1>课程安排系统</h1>
+            <div class="user-info">
+                <span>欢迎 <strong>{{ name }}</strong> ({{ role }})</span>
+                <div class="user-actions">
+                    <div class="color-indicator" id="userColor" style="background-color: {{ color }}"></div>
+                    <button onclick="showPasswordModal()" class="btn-primary" style="margin-right: 10px;">修改密码</button>
+                    <button onclick="logout()" class="btn-logout">退出登录</button>
+                </div>
+            </div>
+        </div>
+
+        {% if role == 'admin' %}
+        <div class="admin-panel">
+            <h3>管理员面板</h3>
+
+            <div class="teacher-selector">
+                <h4>选择教师</h4>
+                <div class="form-group">
+                    <select id="teacherSelect" class="select-control" onchange="loadTeacherSchedule()">
+                        <option value="">请选择教师...</option>
+                    </select>
+                    <span id="currentTeacherName" style="color: #4a69bd; font-weight: bold; margin-left: 10px;"></span>
+                </div>
+
+                <div id="studentSelector" class="student-selector" style="display: none; margin-top: 15px;">
+                    <h4>学生列表</h4>
+                    <div id="studentsList"></div>
+                </div>
+            </div>
+
+            <div class="user-management">
+                <h4>用户管理</h4>
+                <div class="form-group">
+                    <input type="text" id="newUsername" placeholder="用户名" class="form-control">
+                    <input type="password" id="newPassword" placeholder="密码" class="form-control">
+                    <input type="text" id="newName" placeholder="显示名称" class="form-control">
+                    <select id="newRole" class="form-control" onchange="toggleTeacherSelect()">
+                        <option value="teacher">教师</option>
+                        <option value="student">学生</option>
+                    </select>
+                    <div id="teacherSelectForStudent" style="display: none;">
+                        <select id="teacherListForStudent" class="form-control" multiple style="height: 100px;">
+                            <option value="">请选择教师...</option>
+                        </select>
+                        <small style="color: #666; margin-top: 5px; display: block;">按住Ctrl键可以选择多个教师</small>
+                    </div>
+                    <button onclick="addUser()" class="btn-add">添加用户</button>
+                </div>
+                <div id="userList" class="user-list">
+                    <h5>用户列表（按教师分组）</h5>
+                    <div id="usersContainer">
+                        <div style="color: #666; padding: 20px; text-align: center;">
+                            正在加载用户列表...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if role == 'teacher' %}
+        <div class="teacher-panel">
+            <h3>教师面板</h3>
+
+            <div class="form-group">
+                <button onclick="refreshSchedule()" class="btn-refresh">一键刷新课表</button>
+                <button onclick="showSettings()" class="btn-primary">课表设置</button>
+            </div>
+
+            <div id="scheduleSettings" class="schedule-settings" style="display: none;">
+                <h4>课表设置</h4>
+                <div class="form-group">
+                    <label>开始时间:</label>
+                    <input type="time" id="startTime" class="form-control" value="09:00">
+                    <label>结束时间:</label>
+                    <input type="time" id="endTime" class="form-control" value="23:00">
+                    <label>时间间隔(分钟):</label>
+                    <input type="number" id="interval" class="form-control" value="30" min="5" max="60" step="5">
+                </div>
+
+                <div class="unavailable-times">
+                    <h5>不可选时间段</h5>
+                    <div id="unavailableTimesList">
+                        <div class="unavailable-time-item">
+                            <input type="time" class="form-control" value="12:00">
+                            <span>到</span>
+                            <input type="time" class="form-control" value="14:00">
+                            <input type="text" class="form-control" placeholder="说明" value="午餐时间">
+                            <button onclick="removeUnavailableTime(this)" class="btn-delete">删除</button>
+                        </div>
+                        <div class="unavailable-time-item">
+                            <input type="time" class="form-control" value="18:00">
+                            <span>到</span>
+                            <input type="time" class="form-control" value="20:00">
+                            <input type="text" class="form-control" placeholder="说明" value="晚餐时间">
+                            <button onclick="removeUnavailableTime(this)" class="btn-delete">删除</button>
+                        </div>
+                    </div>
+                    <button onclick="addUnavailableTime()" class="add-unavailable-btn">添加不可选时间段</button>
+                </div>
+
+                <div class="form-group" style="margin-top: 15px;">
+                    <button onclick="saveScheduleSettings()" class="btn-primary">保存设置</button>
+                    <button onclick="hideSettings()" class="btn-secondary">取消</button>
+                </div>
+            </div>
+
+            <div class="student-management">
+                <h4>班级学生管理</h4>
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    当前教师: <strong>{{ name }}</strong> ({{ username }})
+                </div>
+                <div class="form-group" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                    <select id="studentSelect" class="select-control" style="flex: 1; min-width: 200px;">
+                        <option value="">选择学生添加到班级...</option>
+                    </select>
+                    <button onclick="assignStudent()" class="btn-add-student">添加学生</button>
+                    <button onclick="loadUnassignedStudents()" class="btn-refresh-list">刷新列表</button>
+                </div>
+                <div id="classStudents" class="user-list">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                        <h5 style="margin: 0;">班级学生列表</h5>
+                        <span id="studentCount" style="color: #666; font-size: 14px;">加载中...</span>
+                    </div>
+                    <div id="studentsContainer">
+                        <div style="color: #666; padding: 20px; text-align: center;">
+                            正在加载学生列表...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if role == 'student' %}
+        <div class="student-panel">
+            <h3>学生面板</h3>
+            <div class="teacher-selector">
+                <h4>选择教师课表</h4>
+                <div class="form-group">
+                    <select id="studentTeacherSelect" class="select-control" onchange="switchTeacher()">
+                        <option value="">请选择教师...</option>
+                    </select>
+                    <span id="currentTeacherName" style="color: #4a69bd; font-weight: bold; margin-left: 10px;"></span>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="table-container">
+            <h3 id="scheduleTitle">课程安排表</h3>
+            <table id="scheduleTable">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>周一</th>
+                        <th>周二</th>
+                        <th>周三</th>
+                        <th>周四</th>
+                        <th>周五</th>
+                        <th>周六</th>
+                        <th>周日</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 表格内容由JavaScript动态生成 -->
+                </tbody>
+            </table>
+        </div>
+
+        <div class="status">
+            <div class="current-selection">
+                当前课表: <span id="teacherName">加载中...</span><br>
+                当前选择: <span id="selectedInfo">无</span>
+            </div>
+            <div class="instructions">
+                <p><strong>操作说明:</strong></p >
+                <p>• 点击可选单元格选择/取消选择时间段</p >
+                <p>• 灰色时间段为不可选时间段</p >
+                {% if role == 'admin' %}
+                <p>• <strong>管理员:</strong> 可以清除任何人的选择</p >
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="connected-users">
+            <h3>在线用户 (<span id="onlineCount">0</span>)</h3>
+            <ul id="connectedUsersList"></ul>
+        </div>
+    </div>
+
+    <script>
+        let currentUser = "{{ username }}";
+        let currentRole = "{{ role }}";
+        let currentColor = "{{ color }}";
+        let scheduleData = {};
+        let currentTeacherId = "";
+        let socket = null;
+        let connectedUsers = [];
+        let allTeachers = [];
+        let allStudents = [];
+
+        // 显示修改密码模态框
+        function showPasswordModal() {
+            $('#passwordModal').css('display', 'flex');
+            $('#oldPassword').val('');
+            $('#newPassword1').val('');
+            $('#confirmPassword').val('');
+            $('#passwordMessage').hide();
+        }
+
+        // 隐藏修改密码模态框
+        function hidePasswordModal() {
+            $('#passwordModal').hide();
+        }
+
+        // 提交密码修改
+        function submitPasswordChange() {
+            const oldPassword = $('#oldPassword').val();
+            const newPassword = $('#newPassword1').val();
+            const confirmPassword = $('#confirmPassword').val();
+
+            if (!oldPassword || !newPassword || !confirmPassword) {
+                $('#passwordMessage').text('请填写所有字段').show();
+                return;
+            }
+
+            if (newPassword !== confirmPassword) {
+                $('#passwordMessage').text('两次输入的新密码不一致').show();
+                return;
+            }
+
+            $.ajax({
+                url: '/change_password',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    old_password: oldPassword,
+                    new_password: newPassword
+                }),
+                success: function(response) {
+                    if (response.success) {
+                        alert('密码修改成功');
+                        hidePasswordModal();
+                    } else {
+                        $('#passwordMessage').text(response.message).show();
+                    }
+                },
+                error: function() {
+                    $('#passwordMessage').text('网络错误，请重试').show();
+                }
+            });
+        }
+
+        // 初始化Socket.IO
+        function initSocket() {
+            socket = io();
+
+            socket.on('connect', function() {
+                console.log('已连接到服务器');
+                loadSchedule();
+            });
+
+            socket.on('cell_updated', function(data) {
+                console.log('单元格更新:', data);
+                updateCell(data.teacher_id, data.day, data.time_slot, data.user, data.name, data.color);
+
+                if (data.action === 'selected') {
+                    showNotification(`${data.username} 选择了 ${data.day} ${data.time_slot}`);
+                }
+            });
+
+            socket.on('cell_error', function(data) {
+                alert(data.message);
+            });
+
+            socket.on('user_connected', function(data) {
+                addConnectedUser(data.username);
+            });
+
+            socket.on('user_disconnected', function(data) {
+                removeConnectedUser(data.username);
+            });
+        }
+
+        // 页面加载完成后执行
+        $(document).ready(function() {
+            console.log('页面加载完成，当前用户:', currentUser, '角色:', currentRole);
+            // 显示用户颜色
+            $('#userColor').css('background-color', currentColor);
+
+            // 设置当前教师ID
+            if (currentRole === 'teacher') {
+                currentTeacherId = currentUser;
+                console.log('教师用户，设置当前教师ID为:', currentTeacherId);
+            }
+
+            // 初始化Socket
+            initSocket();
+
+            // 加载教师列表
+            loadTeachers();
+
+            // 如果是教师，加载学生列表和选项
+            if (currentRole === 'teacher') {
+                console.log('加载教师相关数据...');
+                // 先加载教师自己的学生
+                loadTeacherStudents();
+                // 延迟加载未分配学生，确保DOM已完全加载
+                setTimeout(function() {
+                    console.log('开始加载未分配学生...');
+                    loadUnassignedStudents();
+                }, 500);
+            }
+
+            // 如果是学生，加载教师选项
+            if (currentRole === 'student') {
+                loadStudentTeachers();
+            }
+
+            // 如果是管理员，加载用户列表
+            if (currentRole === 'admin') {
+                loadUserList();
+                // 管理员也需要加载教师选择器中的教师
+                loadAllTeachersForAdmin();
+            }
+
+            // 初始加载课表
+            setTimeout(function() {
+                loadSchedule();
+            }, 1000);
+        });
+
+        // 加载所有教师列表
+        function loadTeachers() {
+            $.get('/get_all_teachers')
+                .done(function(response) {
+                    if (response.success) {
+                        allTeachers = response.teachers;
+                        updateTeacherSelect();
+
+                        // 如果是教师，确保课表已加载
+                        if (currentRole === 'teacher') {
+                            loadSchedule();
+                        }
+                    }
+                })
+                .fail(function() {
+                    console.error('加载教师列表失败');
+                });
+        }
+
+        // 管理员专门加载所有教师（用于添加学生时的教师选择）
+        function loadAllTeachersForAdmin() {
+            $.get('/get_all_teachers')
+                .done(function(response) {
+                    if (response.success) {
+                        let teacherSelect = $('#teacherListForStudent');
+                        if (teacherSelect.length > 0) {
+                            teacherSelect.empty();
+
+                            response.teachers.forEach(function(teacher) {
+                                teacherSelect.append(`<option value="${teacher.id}">${teacher.name}</option>`);
+                            });
+                        }
+                    }
+                })
+                .fail(function() {
+                    console.error('加载教师列表失败');
+                });
+        }
+
+        // 更新教师选择器
+        function updateTeacherSelect() {
+            let adminSelect = $('#teacherSelect');
+            let studentSelect = $('#studentTeacherSelect');
+
+            if (adminSelect.length > 0) {
+                adminSelect.empty();
+                adminSelect.append('<option value="">请选择教师...</option>');
+
+                allTeachers.forEach(function(teacher) {
+                    adminSelect.append(`<option value="${teacher.id}">${teacher.name}</option>`);
+                });
+            }
+
+            if (studentSelect.length > 0) {
+                studentSelect.empty();
+                studentSelect.append('<option value="">请选择教师...</option>');
+            }
+        }
+
+        // 管理员加载教师课表
+        function loadTeacherSchedule() {
+            let selectedTeacher = $('#teacherSelect').val();
+            if (selectedTeacher) {
+                currentTeacherId = selectedTeacher;
+                let teacher = allTeachers.find(t => t.id === selectedTeacher);
+                if (teacher) {
+                    $('#currentTeacherName').text(teacher.name);
+                    $('#teacherName').text(teacher.name + ' 的课表');
+                    $('#studentSelector').show();
+                    loadStudentsForTeacher(selectedTeacher);
+                    loadSchedule();
+                }
+            } else {
+                $('#currentTeacherName').text('');
+                $('#studentSelector').hide();
+            }
+        }
+
+        // 加载学生可选的教师
+        function loadStudentTeachers() {
+            $.get('/get_teachers_for_student')
+                .done(function(response) {
+                    if (response.success) {
+                        let select = $('#studentTeacherSelect');
+                        select.empty();
+                        select.append('<option value="">请选择教师...</option>');
+
+                        if (response.teachers && response.teachers.length > 0) {
+                            response.teachers.forEach(function(teacher) {
+                                select.append(`<option value="${teacher.id}">${teacher.name}</option>`);
+                            });
+
+                            // 如果已经有选中的教师，设置选中
+                            if (currentTeacherId) {
+                                select.val(currentTeacherId);
+                                let teacher = response.teachers.find(t => t.id === currentTeacherId);
+                                if (teacher) {
+                                    $('#currentTeacherName').text(teacher.name);
+                                }
+                            } else {
+                                // 默认选择第一个教师
+                                currentTeacherId = response.teachers[0].id;
+                                select.val(currentTeacherId);
+                                $('#currentTeacherName').text(response.teachers[0].name);
+                                updateStudentSessionTeacher(currentTeacherId);
+                            }
+                        }
+                    }
+                })
+                .fail(function() {
+                    console.error('加载教师列表失败');
+                });
+        }
+
+        // 学生切换教师
+        function switchTeacher() {
+            let selectedTeacher = $('#studentTeacherSelect').val();
+            if (selectedTeacher) {
+                currentTeacherId = selectedTeacher;
+                updateStudentSessionTeacher(selectedTeacher);
+                let teacherName = $('#studentTeacherSelect option:selected').text();
+                $('#currentTeacherName').text(teacherName);
+                loadSchedule();
+            }
+        }
+
+        // 更新学生会话中的当前教师
+        function updateStudentSessionTeacher(teacherId) {
+            $.ajax({
+                url: '/update_session',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    current_teacher: teacherId
+                }),
+                success: function(response) {
+                    if (!response.success) {
+                        console.error('更新会话失败');
+                    }
+                },
+                error: function() {
+                    console.error('更新会话失败');
+                }
+            });
+        }
+
+        // 加载课表
+        function loadSchedule() {
+            let url = '/get_schedule';
+
+            // 如果是管理员，添加教师参数
+            if (currentRole === 'admin' && currentTeacherId) {
+                url += '?teacher_id=' + currentTeacherId;
+            }
+
+            console.log('正在加载课表...', url);
+            $.get(url)
+                .done(function(response) {
+                    console.log('获取到课表数据:', response);
+                    if (response.error) {
+                        if (response.error === '未登录') {
+                            window.location.href = '/login';
+                        } else if (response.error === '未分配教师' && currentRole === 'student') {
+                            window.location.href = '/';
+                        } else {
+                            console.error('课表加载错误:', response.error);
+                        }
+                        return;
+                    }
+
+                    scheduleData = response.schedule;
+                    currentTeacherId = response.teacher_id;
+
+                    $('#teacherName').text(response.teacher_name + ' 的课表');
+
+                    if (response.time_slots && response.week_days && response.schedule) {
+                        generateTable(response.time_slots, response.week_days, response.schedule);
+                    } else {
+                        console.error('课表数据格式错误');
+                    }
+                })
+                .fail(function(error) {
+                    console.error('加载课表失败:', error);
+                    alert('加载课表失败，请刷新页面重试');
+                });
+        }
+
+        // 重新设计的表格生成函数 - 正确处理不可选时间段
+        function generateTable(timeSlots, weekDays, schedule) {
+            console.log('生成表格，时间槽:', timeSlots.length, '星期:', weekDays);
+            let tbody = $('#scheduleTable tbody');
+            tbody.empty();
+
+            // 为每个天（列）计算不可选时间段的合并信息
+            let dayMergeInfo = {};
+
+            // 初始化每个天的合并信息
+            weekDays.forEach(day => {
+                dayMergeInfo[day] = {
+                    // 存储每个时间槽的合并状态：null表示不合并，数字表示合并行数
+                    mergeStatus: new Array(timeSlots.length).fill(null),
+                    // 存储合并标签
+                    mergeLabels: new Array(timeSlots.length).fill('')
+                };
+
+                // 收集连续不可选时间段
+                let i = 0;
+                while (i < timeSlots.length) {
+                    let timeSlot = timeSlots[i];
+                    let cellData = schedule[day][timeSlot];
+
+                    if (cellData.unavailable && cellData.unavailable_label) {
+                        // 找到连续不可选时间段的结束位置
+                        let j = i;
+                        let label = cellData.unavailable_label;
+                        let startTime = timeSlot.split('-')[0];
+                        let endTime = '';
+
+                        while (j < timeSlots.length) {
+                            let nextCellData = schedule[day][timeSlots[j]];
+                            if (!nextCellData.unavailable || nextCellData.unavailable_label !== label) {
+                                break;
+                            }
+                            endTime = timeSlots[j].split('-')[1];
+                            j++;
+                        }
+
+                        // 设置合并信息
+                        let rowspan = j - i;
+                        dayMergeInfo[day].mergeStatus[i] = rowspan; // 起始位置记录合并行数
+                        dayMergeInfo[day].mergeLabels[i] = `${label}<br>(${startTime}-${endTime})`;
+
+                        // 标记被合并的单元格
+                        for (let k = i + 1; k < j; k++) {
+                            dayMergeInfo[day].mergeStatus[k] = -1; // -1表示被合并的单元格
+                        }
+
+                        i = j; // 跳过已处理的单元格
+                    } else {
+                        i++;
+                    }
+                }
+            });
+
+            // 第二步：创建表格行
+            for (let i = 0; i < timeSlots.length; i++) {
+                let timeSlot = timeSlots[i];
+                let row = $('<tr></tr>');
+
+                // 添加时间单元格
+                row.append(`<td class="time-cell-fixed">${timeSlot}</td>`);
+
+                // 添加星期单元格
+                for (let day of weekDays) {
+                    let cellData = schedule[day][timeSlot];
+                    let cellClass = 'schedule-cell';
+                    let cellContent = '';
+                    let onClick = '';
+                    let style = '';
+                    let rowspan = '';
+
+                    // 检查是否需要合并
+                    let mergeInfo = dayMergeInfo[day].mergeStatus[i];
+
+                    if (mergeInfo === -1) {
+                        // 这个单元格应该被跳过（被上一行的合并单元格覆盖）
+                        continue;
+                    } else if (mergeInfo && mergeInfo > 1) {
+                        // 这是合并单元格的起始
+                        cellClass += ' merged-unavailable';
+                        cellContent = dayMergeInfo[day].mergeLabels[i];
+                        rowspan = `rowspan="${mergeInfo}"`;
+                    } else if (cellData.unavailable) {
+                        // 单独的不可选单元格（没有合并）
+                        cellClass += ' unavailable';
+                        cellContent = cellData.unavailable_label || '不可选';
+                    } else if (cellData.user) {
+                        // 已被占用的单元格
+                        cellClass += ' occupied';
+                        onClick = `onclick="selectCell('${day}', '${timeSlot}')"`;
+                        style = `background-color: ${cellData.color}; color: white;`;
+                        cellContent = cellData.name || cellData.user;
+                    } else {
+                        // 可用单元格
+                        cellClass += ' available';
+                        onClick = `onclick="selectCell('${day}', '${timeSlot}')"`;
+                    }
+
+                    let cellElement = $(`<td class="${cellClass}"
+                        data-day="${day}"
+                        data-time="${timeSlot}"
+                        style="${style}"
+                        ${rowspan}
+                        ${onClick}>${cellContent}</td>`);
+
+                    row.append(cellElement);
+                }
+
+                tbody.append(row);
+            }
+
+            console.log('表格生成完成，共生成', $('tbody tr').length, '行');
+        }
+
+        // 选择单元格
+        function selectCell(day, timeSlot) {
+            console.log('选择单元格:', day, timeSlot);
+            if (!currentTeacherId) {
+                alert('请先选择教师');
+                return;
+            }
+
+            if (socket && socket.connected) {
+                socket.emit('select_cell', {
+                    teacher_id: currentTeacherId,
+                    day: day,
+                    time_slot: timeSlot
+                });
+            } else {
+                alert('连接已断开，请刷新页面重试');
+            }
+        }
+
+        // 更新单元格
+        function updateCell(teacherId, day, timeSlot, user, name, color) {
+            // 只更新当前显示的教师课表
+            if (teacherId !== currentTeacherId) {
+                return;
+            }
+
+            let cell = $(`[data-day="${day}"][data-time="${timeSlot}"]`);
+
+            if (user) {
+                cell.text(name || user);
+                cell.css('background-color', color);
+                cell.css('color', 'white');
+                cell.removeClass('available').addClass('occupied');
+                cell.attr('onclick', `selectCell('${day}', '${timeSlot}')`);
+                $('#selectedInfo').text(`${name || user} - ${day} ${timeSlot}`);
+            } else {
+                cell.text('');
+                cell.css('background-color', '');
+                cell.css('color', '');
+                cell.removeClass('occupied').addClass('available');
+                cell.attr('onclick', `selectCell('${day}', '${timeSlot}')`);
+                $('#selectedInfo').text('无');
+            }
+        }
+
+        // 教师刷新课表
+        function refreshSchedule() {
+            if (!confirm('确定要清空整个课表吗？此操作不可撤销！')) {
+                return;
+            }
+
+            $.post('/refresh_schedule')
+                .done(function(response) {
+                    if (response.success) {
+                        alert('课表已清空');
+                        loadSchedule();
+                    } else {
+                        alert(response.message);
+                    }
+                })
+                .fail(function() {
+                    alert('清空课表失败，请重试');
+                });
+        }
+
+        // 显示课表设置
+        function showSettings() {
+            $('#scheduleSettings').show();
+        }
+
+        // 隐藏课表设置
+        function hideSettings() {
+            $('#scheduleSettings').hide();
+        }
+
+        // 添加不可选时间段
+        function addUnavailableTime() {
+            let newItem = $(`
+                <div class="unavailable-time-item">
+                    <input type="time" class="form-control" value="09:00">
+                    <span>到</span>
+                    <input type="time" class="form-control" value="10:00">
+                    <input type="text" class="form-control" placeholder="说明">
+                    <button onclick="removeUnavailableTime(this)" class="btn-delete">删除</button>
+                </div>
+            `);
+            $('#unavailableTimesList').append(newItem);
+        }
+
+        // 删除不可选时间段
+        function removeUnavailableTime(button) {
+            $(button).parent().remove();
+        }
+
+        // 保存课表设置
+        function saveScheduleSettings() {
+            let startTime = $('#startTime').val();
+            let endTime = $('#endTime').val();
+            let interval = parseInt($('#interval').val());
+
+            // 收集不可选时间段
+            let unavailableTimes = [];
+            $('.unavailable-time-item').each(function() {
+                let start = $(this).find('input[type="time"]').eq(0).val();
+                let end = $(this).find('input[type="time"]').eq(1).val();
+                let label = $(this).find('input[type="text"]').val();
+
+                if (start && end) {
+                    unavailableTimes.push({
+                        start: start,
+                        end: end,
+                        label: label || '不可选时间段'
+                    });
+                }
+            });
+
+            let settings = {
+                start_time: startTime,
+                end_time: endTime,
+                interval: interval,
+                unavailable_times: unavailableTimes
+            };
+
+            $.ajax({
+                url: '/update_schedule_settings',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(settings),
+                success: function(response) {
+                    if (response.success) {
+                        alert('设置保存成功');
+                        hideSettings();
+                        loadSchedule();
+                    } else {
+                        alert(response.message);
+                    }
+                },
+                error: function() {
+                    alert('保存设置失败，请重试');
+                }
+            });
+        }
+
+        // 添加用户（管理员功能）
+        function addUser() {
+            let username = $('#newUsername').val();
+            let password = $('#newPassword').val();
+            let name = $('#newName').val();
+            let role = $('#newRole').val();
+            let teachers = [];
+
+            if (!username || !password) {
+                alert('请输入用户名和密码');
+                return;
+            }
+
+            if (role === 'student') {
+                // 获取选中的教师
+                teachers = $('#teacherListForStudent').val() || [];
+            }
+
+            $.ajax({
+                url: '/add_user',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    username: username,
+                    password: password,
+                    name: name,
+                    role: role,
+                    teachers: teachers
+                }),
+                success: function(response) {
+                    if (response.success) {
+                        alert('用户添加成功');
+                        $('#newUsername').val('');
+                        $('#newPassword').val('');
+                        $('#newName').val('');
+                        loadUserList();
+                        loadTeachers();
+                        loadAllTeachersForAdmin();
+
+                        // 如果是教师，重新加载学生选择列表
+                        if (currentRole === 'teacher') {
+                            loadUnassignedStudents();
+                        }
+                    } else {
+                        alert(response.message);
+                    }
+                },
+                error: function() {
+                    alert('添加用户失败，请重试');
+                }
+            });
+        }
+
+        // 删除用户（管理员功能）
+        function deleteUser(username) {
+            if (!confirm(`确定要删除用户 "${username}" 吗？此操作不可撤销！`)) {
+                return;
+            }
+
+            $.ajax({
+                url: '/delete_user',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    username: username
+                }),
+                success: function(response) {
+                    if (response.success) {
+                        alert(response.message);
+                        loadUserList();
+                        loadTeachers();
+                        // 如果删除的是当前教师，重新加载课表
+                        if (username === currentTeacherId) {
+                            loadSchedule();
+                        }
+                    } else {
+                        alert(response.message);
+                    }
+                },
+                error: function() {
+                    alert('删除用户失败，请重试');
+                }
+            });
+        }
+
+        // 加载分组用户列表（管理员功能）
+        function loadGroupedUsers() {
+            console.log('加载分组用户列表...');
+
+            $.get('/get_grouped_users')
+                .done(function(response) {
+                    console.log('获取分组用户响应:', response);
+                    if (response.success) {
+                        let usersContainer = $('#usersContainer');
+                        if (usersContainer.length > 0) {
+                            usersContainer.empty();
+
+                            // 显示教师分组
+                            if (response.teachers && response.teachers.length > 0) {
+                                response.teachers.forEach(function(teacher, teacherIndex) {
+                                    // 创建教师卡片
+                                    let teacherCard = $(`
+                                        <div class="teacher-group" style="margin-bottom: 20px; border: 1px solid #e9ecef; border-radius: 8px; overflow: hidden;">
+                                            <div class="teacher-header" style="background: #f8f9fa; padding: 12px 15px; border-bottom: 1px solid #e9ecef; display: flex; align-items: center; gap: 10px;">
+                                                <div class="user-color" style="width: 20px; height: 20px; border-radius: 3px; border: 1px solid #ddd; background-color: ${teacher.color}"></div>
+                                                <div style="flex: 1;">
+                                                    <strong style="color: #4a69bd;">${teacher.name}</strong>
+                                                    <small style="color: #666; margin-left: 10px;">(${teacher.id})</small>
+                                                </div>
+                                                <span style="color: #666; font-size: 14px;">${teacher.students.length} 名学生</span>
+                                            </div>
+                                            <div class="teacher-students" id="teacherStudents_${teacher.id}" style="padding: 10px;">
+                                                <!-- 学生列表将在这里动态加载 -->
+                                            </div>
+                                        </div>
+                                    `);
+
+                                    usersContainer.append(teacherCard);
+
+                                    // 加载该教师的学生
+                                    let studentContainer = $(`#teacherStudents_${teacher.id}`);
+                                    if (teacher.students.length === 0) {
+                                        studentContainer.html('<div style="color: #666; padding: 10px; text-align: center;">暂无学生</div>');
+                                    } else {
+                                        teacher.students.forEach(function(student) {
+                                            let studentItem = $(`
+                                                <div class="user-item" style="margin-bottom: 5px; padding: 8px 10px; background: #f8f9fa; border-radius: 5px;">
+                                                    <div>
+                                                        <strong>${student.name}</strong><br>
+                                                        <small>用户名: ${student.username}</small>
+                                                    </div>
+                                                    <div style="display: flex; align-items: center; gap: 10px;">
+                                                        <div class="user-color" style="width: 20px; height: 20px; border-radius: 3px; border: 1px solid #ddd; background-color: ${student.color}"></div>
+                                                        ${student.username !== currentUser ?
+                                                            `<button class="btn-delete" onclick="deleteUser('${student.username}')">删除</button>` :
+                                                            `<span style="color: #999; font-size: 12px;">不可删除</span>`
+                                                        }
+                                                    </div>
+                                                </div>
+                                            `);
+                                            studentContainer.append(studentItem);
+                                        });
+                                    }
+                                });
+                            } else {
+                                usersContainer.append('<div style="color: #666; padding: 20px; text-align: center;">暂无教师</div>');
+                            }
+
+                            // 显示未分配学生
+                            if (response.unassigned_students && response.unassigned_students.length > 0) {
+                                let unassignedCard = $(`
+                                    <div class="unassigned-group" style="margin-top: 30px; border: 2px solid #ff6b6b; border-radius: 8px; overflow: hidden;">
+                                        <div class="unassigned-header" style="background: #fff5f5; padding: 12px 15px; border-bottom: 2px solid #ff6b6b; display: flex; align-items: center; gap: 10px;">
+                                            <div style="color: #ff4757; font-weight: bold;">
+                                                <i class="fas fa-user-slash" style="margin-right: 8px;"></i>
+                                                未分配学生
+                                            </div>
+                                            <span style="color: #ff4757; font-size: 14px; margin-left: auto;">${response.unassigned_students.length} 名学生</span>
+                                        </div>
+                                        <div id="unassignedStudents" style="padding: 10px;">
+                                            <!-- 未分配学生列表将在这里动态加载 -->
+                                        </div>
+                                    </div>
+                                `);
+
+                                usersContainer.append(unassignedCard);
+
+                                let unassignedContainer = $('#unassignedStudents');
+                                response.unassigned_students.forEach(function(student) {
+                                    let studentItem = $(`
+                                        <div class="user-item" style="margin-bottom: 5px; padding: 8px 10px; background: #fff5f5; border-radius: 5px;">
+                                            <div>
+                                                <strong>${student.name}</strong><br>
+                                                <small>用户名: ${student.username}</small>
+                                            </div>
+                                            <div style="display: flex; align-items: center; gap: 10px;">
+                                                <div class="user-color" style="width: 20px; height: 20px; border-radius: 3px; border: 1px solid #ddd; background-color: ${student.color}"></div>
+                                                ${student.username !== currentUser ?
+                                                    `<button class="btn-delete" onclick="deleteUser('${student.username}')">删除</button>` :
+                                                    `<span style="color: #999; font-size: 12px;">不可删除</span>`
+                                                }
+                                            </div>
+                                        </div>
+                                    `);
+                                    unassignedContainer.append(studentItem);
+                                });
+                            }
+                        }
+                    } else {
+                        console.error('获取分组用户失败:', response.message);
+                        $('#usersContainer').html(
+                            '<div style="color: #ff4757; padding: 20px; text-align: center;">' +
+                            '<p>加载用户列表失败: ' + (response.message || '未知错误') + '</p >' +
+                            '<button onclick="loadGroupedUsers()" class="btn-primary" style="margin-top: 10px;">重新加载</button>' +
+                            '</div>'
+                        );
+                    }
+                })
+                .fail(function(jqXHR, textStatus, errorThrown) {
+                    console.error('加载分组用户失败:', textStatus, errorThrown);
+                    $('#usersContainer').html(
+                        '<div style="color: #ff4757; padding: 20px; text-align: center;">' +
+                        '<p>网络错误，请刷新页面</p >' +
+                        '<button onclick="location.reload()" class="btn-primary" style="margin-top: 10px;">刷新页面</button>' +
+                        '</div>'
+                    );
+                });
+        }
+
+        // 加载用户列表
+        function loadUserList() {
+            if (currentRole === 'admin') {
+                // 管理员使用分组显示
+                loadGroupedUsers();
+            } else {
+                // 教师使用普通显示
+                $.get('/get_all_users')
+                    .done(function(response) {
+                        if (response.success) {
+                            let usersContainer = $('#usersContainer');
+                            if (usersContainer.length > 0) {
+                                usersContainer.empty();
+
+                                response.users.forEach(function(user) {
+                                    let userItem = $(`
+                                        <div class="user-item">
+                                            <div>
+                                                <strong>${user.name}</strong><br>
+                                                <small>用户名: ${user.username} (${user.role})</small>
+                                            </div>
+                                            <div style="display: flex; align-items: center; gap: 10px;">
+                                                <div class="user-color" style="background-color: ${user.color}"></div>
+                                                ${user.username !== 'admin' && user.username !== currentUser ?
+                                                    `<button class="btn-delete" onclick="deleteUser('${student.username}')">删除</button>` :
+                                                    `<span style="color: #999; font-size: 12px;">不可删除</span>`
+                                                }
+                                            </div>
+                                        </div>
+                                    `);
+                                    usersContainer.append(userItem);
+                                });
+                            }
+                        }
+                    })
+                    .fail(function() {
+                        console.error('加载用户列表失败');
+                    });
+            }
+        }
+
+        // 加载未分配的学生（供教师添加学生时使用）- 修复版本
+        function loadUnassignedStudents() {
+            let studentSelect = $('#studentSelect');
+            if (studentSelect.length > 0) {
+                studentSelect.empty();
+                studentSelect.append('<option value="">选择学生添加到班级...</option>');
+
+                console.log('正在为教师 ' + currentUser + ' 加载未分配学生...');
+
+                $.get('/get_unassigned_students')
+                    .done(function(response) {
+                        console.log('获取未分配学生响应:', response);
+                        if (response.success) {
+                            if (response.students.length === 0) {
+                                studentSelect.append('<option value="" disabled>暂无可添加的学生</option>');
+                                // 显示更友好的提示
+                                $('#studentsContainer').html(
+                                    '<div style="color: #666; padding: 20px; text-align: center;">' +
+                                    '<p>目前没有可添加的学生</p >' +
+                                    '<p>可能的原因：</p >' +
+                                    '<p>1. 所有学生都已分配到您的班级</p >' +
+                                    '<p>2. 系统中还没有其他学生</p >' +
+                                    '<p>3. 请管理员添加更多学生</p >' +
+                                    '<button onclick="loadUnassignedStudents()" class="btn-primary" style="margin-top: 10px;">刷新列表</button>' +
+                                    '</div>'
+                                );
+                            } else {
+                                response.students.forEach(function(student) {
+                                    let teacherInfo = student.teacher_count > 0 ?
+                                        ` (已分配给${student.teacher_count}位教师)` : ' (未分配教师)';
+                                    studentSelect.append(`<option value="${student.username}">${student.name}${teacherInfo}</option>`);
+                                });
+                                console.log('成功加载 ' + response.students.length + ' 个未分配学生');
+                            }
+                        } else {
+                            console.error('获取未分配学生失败:', response.message);
+                            $('#studentsContainer').html(
+                                '<div style="color: #ff4757; padding: 20px; text-align: center;">' +
+                                '<p>加载学生列表失败: ' + (response.message || '未知错误') + '</p >' +
+                                '<button onclick="loadUnassignedStudents()" class="btn-primary" style="margin-top: 10px;">重新加载</button>' +
+                                '</div>'
+                            );
+                        }
+                    })
+                    .fail(function(jqXHR, textStatus, errorThrown) {
+                        console.error('加载未分配学生失败:', textStatus, errorThrown);
+                        studentSelect.append('<option value="" disabled>加载失败，请刷新页面</option>');
+                        // 显示错误信息并提供刷新按钮
+                        $('#studentsContainer').html(
+                            '<div style="color: #ff4757; padding: 20px; text-align: center;">' +
+                            '<p>网络错误，请刷新页面</p >' +
+                            '<button onclick="location.reload()" class="btn-primary" style="margin-top: 10px;">刷新页面</button>' +
+                            '</div>'
+                        );
+                    });
+            }
+        }
+
+        // 加载教师的学生
+        function loadStudentsForTeacher(teacherId) {
+            $.get(`/get_students_by_teacher/${teacherId}`)
+                .done(function(response) {
+                    if (response.success) {
+                        let studentsList = $('#studentsList');
+                        studentsList.empty();
+
+                        if (response.students.length === 0) {
+                            studentsList.append('<p>暂无学生</p >');
+                        } else {
+                            response.students.forEach(function(student) {
+                                let studentItem = $(`
+                                    <div class="user-item">
+                                        <div>
+                                            <strong>${student.name}</strong><br>
+                                            <small>用户名: ${student.username}</small>
+                                        </div>
+                                        <div class="user-color" style="background-color: ${student.color}"></div>
+                                    </div>
+                                `);
+                                studentsList.append(studentItem);
+                            });
+                        }
+                    }
+                })
+                .fail(function() {
+                    console.error('加载学生列表失败');
+                });
+        }
+
+        // 教师加载自己的学生列表 - 修复版本
+        function loadTeacherStudents() {
+            if (currentUser) {
+                console.log('正在为教师 ' + currentUser + ' 加载学生列表...');
+
+                $.get(`/get_students_by_teacher/${currentUser}`)
+                    .done(function(response) {
+                        console.log('获取学生列表响应:', response);
+                        if (response.success) {
+                            let studentsContainer = $('#studentsContainer');
+                            if (studentsContainer.length > 0) {
+                                studentsContainer.empty();
+
+                                if (response.students.length === 0) {
+                                    studentsContainer.html(
+                                        '<div style="color: #666; padding: 20px; text-align: center;">' +
+                                        '<p>暂无学生</p >' +
+                                        '<p>请使用上方的选择框添加学生到班级</p >' +
+                                        '</div>'
+                                    );
+                                    $('#studentCount').text('0 名学生');
+                                } else {
+                                    response.students.forEach(function(student) {
+                                        let studentItem = $(`
+                                            <div class="user-item">
+                                                <div>
+                                                    <strong>${student.name}</strong><br>
+                                                    <small>用户名: ${student.username}</small>
+                                                </div>
+                                                <div style="display: flex; align-items: center; gap: 10px;">
+                                                    <div class="user-color" style="background-color: ${student.color}"></div>
+                                                    <button class="btn-delete" onclick="removeStudentFromClass('${student.username}')">删除</button>
+                                                </div>
+                                            </div>
+                                        `);
+                                        studentsContainer.append(studentItem);
+                                    });
+                                    $('#studentCount').text(response.students.length + ' 名学生');
+                                }
+                            }
+                        } else {
+                            console.error('获取学生列表失败:', response.message);
+                            $('#studentsContainer').html(
+                                '<div style="color: #ff4757; padding: 20px; text-align: center;">' +
+                                '<p>加载学生列表失败: ' + (response.message || '未知错误') + '</p >' +
+                                '<button onclick="loadTeacherStudents()" class="btn-primary" style="margin-top: 10px;">重新加载</button>' +
+                                '</div>'
+                            );
+                        }
+                    })
+                    .fail(function(jqXHR, textStatus, errorThrown) {
+                        console.error('加载学生列表失败:', textStatus, errorThrown);
+                        $('#studentsContainer').html(
+                            '<div style="color: #ff4757; padding: 20px; text-align: center;">' +
+                            '<p>网络错误，请刷新页面</p >' +
+                            '<button onclick="location.reload()" class="btn-primary" style="margin-top: 10px;">刷新页面</button>' +
+                            '</div>'
+                        );
+                    });
+            }
+        }
+
+        // 教师添加学生到班级
+        function assignStudent() {
+            let studentUsername = $('#studentSelect').val();
+            if (!studentUsername) {
+                alert('请选择学生');
+                return;
+            }
+
+            $.ajax({
+                url: '/assign_student',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    student_username: studentUsername
+                }),
+                success: function(response) {
+                    if (response.success) {
+                        alert('学生添加成功');
+                        loadTeacherStudents();
+                        loadUnassignedStudents();
+                    } else {
+                        alert(response.message);
+                    }
+                },
+                error: function() {
+                    alert('添加学生失败，请重试');
+                }
+            });
+        }
+
+        // 教师删除学生
+        function removeStudentFromClass(studentUsername) {
+            if (!confirm(`确定要将学生移出班级吗？`)) {
+                return;
+            }
+
+            $.ajax({
+                url: '/remove_student',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    student_username: studentUsername
+                }),
+                success: function(response) {
+                    if (response.success) {
+                        alert('学生移除成功');
+                        loadTeacherStudents();
+                        loadUnassignedStudents();
+                    } else {
+                        alert(response.message);
+                    }
+                },
+                error: function() {
+                    alert('移除学生失败，请重试');
+                }
+            });
+        }
+
+        // 切换教师选择显示
+        function toggleTeacherSelect() {
+            let role = $('#newRole').val();
+            if (role === 'student') {
+                $('#teacherSelectForStudent').show();
+                // 确保教师列表已加载
+                if ($('#teacherListForStudent option').length <= 1) {
+                    loadAllTeachersForAdmin();
+                }
+            } else {
+                $('#teacherSelectForStudent').hide();
+            }
+        }
+
+        // 添加在线用户
+        function addConnectedUser(username) {
+            if (!connectedUsers.includes(username)) {
+                connectedUsers.push(username);
+                updateConnectedUsersList();
+            }
+        }
+
+        // 移除在线用户
+        function removeConnectedUser(username) {
+            connectedUsers = connectedUsers.filter(user => user !== username);
+            updateConnectedUsersList();
+        }
+
+        // 更新在线用户列表
+        function updateConnectedUsersList() {
+            let list = $('#connectedUsersList');
+            list.empty();
+
+            connectedUsers.forEach(function(user) {
+                let item = $(`<li>${user}</li>`);
+                list.append(item);
+            });
+
+            $('#onlineCount').text(connectedUsers.length);
+        }
+
+        // 退出登录
+        function logout() {
+            if (confirm('确定要退出登录吗？')) {
+                // 断开Socket连接
+                if (socket) {
+                    socket.disconnect();
+                }
+
+                // 跳转到退出页面
+                window.location.href = '/logout';
+            }
+        }
+
+        // 显示通知
+        function showNotification(message) {
+            let notification = $(`
+                <div class="notification">
+                    ${message}
+                </div>
+            `);
+
+            $('body').append(notification);
+
+            setTimeout(function() {
+                notification.remove();
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
